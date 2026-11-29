@@ -79,8 +79,24 @@ export default function SearchBar({
           setSuggestions([]);
           return;
         }
-        const json = (await res.json()) as { items?: CorpItem[] };
-        const items = Array.isArray(json.items) ? json.items : [];
+        const rawText = await res.text();
+        if (!rawText.trim()) {
+          setSuggestions([]);
+          return;
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          setSuggestions([]);
+          return;
+        }
+        const items =
+          typeof parsed === "object" &&
+          parsed !== null &&
+          Array.isArray((parsed as { items?: CorpItem[] }).items)
+            ? (parsed as { items: CorpItem[] }).items
+            : [];
         setSuggestions(items);
         setIsOpen(true);
         setActiveIndex(items.length > 0 ? 0 : -1);

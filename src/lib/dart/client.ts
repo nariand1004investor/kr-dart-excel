@@ -94,7 +94,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getApiKey(): string {
+export function getApiKey(): string {
   const apiKey = process.env.DART_API_KEY?.trim();
   if (!apiKey) {
     throw new DartApiError(
@@ -156,7 +156,29 @@ export async function fetchSingleAccountAll(params: {
         );
       }
 
-      const data = (await response.json()) as DartSingleAccountResponse;
+      const rawText = await response.text();
+      let data: DartSingleAccountResponse;
+      try {
+        data = JSON.parse(rawText) as DartSingleAccountResponse;
+      } catch {
+        const snippet = rawText.trim().slice(0, 120);
+        const parseErr = new Error(
+          snippet
+            ? `OpenDART non-JSON response: ${snippet}`
+            : "OpenDART returned an empty response"
+        );
+        lastTransientError = parseErr;
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        throw new DartApiError(
+          "INVALID_JSON",
+          502,
+          "OpenDART 서버에서 올바르지 않은 응답을 반환했습니다. 잠시 후 다시 시도해 주세요.",
+          parseErr.message
+        );
+      }
       const status = data?.status ?? "900";
 
       if (status === "013") {

@@ -45,6 +45,64 @@ function parseFilenameFromDisposition(
   return plainMatch?.[1] || fallback;
 }
 
+function formatNonJsonErrorMessage(status: number): string {
+  return `서버 응답 시간이 초과되었거나 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요. (HTTP ${status})`;
+}
+
+async function parseJsonObject(res: Response): Promise<Record<string, unknown>> {
+  const rawText = await res.text();
+  if (!rawText.trim()) {
+    throw new Error(formatNonJsonErrorMessage(res.status));
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error(formatNonJsonErrorMessage(res.status));
+  }
+
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error(formatNonJsonErrorMessage(res.status));
+  }
+
+  return parsed as Record<string, unknown>;
+}
+
+function extractErrorMessage(
+  record: Record<string, unknown>,
+  fallback: string
+): string {
+  return typeof record.error === "string" && record.error.trim()
+    ? record.error
+    : fallback;
+}
+
+async function readSafeJsonResponse<T>(
+  res: Response,
+  defaultErrorMessage: string
+): Promise<T> {
+  const record = await parseJsonObject(res);
+  if (!res.ok) {
+    throw new Error(extractErrorMessage(record, defaultErrorMessage));
+  }
+  return record as T;
+}
+
+async function readSafeErrorResponse(
+  res: Response,
+  defaultErrorMessage: string
+): Promise<string> {
+  try {
+    const record = await parseJsonObject(res);
+    return extractErrorMessage(record, defaultErrorMessage);
+  } catch (err) {
+    return err instanceof Error
+      ? err.message
+      : formatNonJsonErrorMessage(res.status);
+  }
+}
+
 export default function HomePage() {
   const [query, setQuery] = useState("");
   const [selectedCorp, setSelectedCorp] = useState<CorpItem | null>(null);
@@ -78,12 +136,10 @@ export default function HomePage() {
           { signal: controller.signal }
         );
 
-        const body = (await res.json()) as FinancialsResult & { error?: string };
-        if (!res.ok) {
-          throw new Error(
-            body.error || "재무제표를 불러오는 중 오류가 발생했습니다."
-          );
-        }
+        const body = await readSafeJsonResponse<FinancialsResult>(
+          res,
+          "재무제표를 불러오는 중 오류가 발생했습니다."
+        );
 
         setData(body);
       } catch (err) {
@@ -124,14 +180,28 @@ export default function HomePage() {
         const res = await fetch(`/api/export?${params.toString()}`);
 
         if (!res.ok) {
-          let message = "엑셀 파일 생성 중 오류가 발생했습니다.";
-          try {
-            const errJson = (await res.json()) as { error?: string };
-            if (errJson.error) message = errJson.error;
-          } catch {
-            // Keep default message when response isn't JSON
-          }
-          throw new Error(message);
+          throw new Error(
+            await readSafeErrorResponse(
+              res,
+              "엑셀 파일 생성 중 오류가 발생했습니다."
+            )
+          );
+        }
+
+        const contentType = (
+          res.headers.get("content-type") ?? ""
+        ).toLowerCase();
+        if (
+          contentType.includes("application/json") ||
+          contentType.includes("text/html") ||
+          contentType.includes("text/plain")
+        ) {
+          throw new Error(
+            await readSafeErrorResponse(
+              res,
+              "엑셀 파일 생성 중 오류가 발생했습니다."
+            )
+          );
         }
 
         const blob = await res.blob();
@@ -214,13 +284,10 @@ export default function HomePage() {
         const res = await fetch(
           `/api/search?q=${encodeURIComponent(trimmed)}`
         );
-        const json = (await res.json()) as {
-          items?: CorpItem[];
-          error?: string;
-        };
-        if (!res.ok) {
-          throw new Error(json.error || "기업 검색 중 오류가 발생했습니다.");
-        }
+        const json = await readSafeJsonResponse<{ items?: CorpItem[] }>(
+          res,
+          "기업 검색 중 오류가 발생했습니다."
+        );
 
         const items = Array.isArray(json.items) ? json.items : [];
         if (items.length === 0) {
