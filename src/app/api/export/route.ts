@@ -6,6 +6,11 @@ import {
   buildExcelFilename,
   buildFinancialsWorkbook,
 } from "@/lib/excel/builder";
+import {
+  buildQuotaHeaders,
+  consumeDownloadQuota,
+  getDownloadQuota,
+} from "@/lib/rate-limit/download-quota";
 
 export const maxDuration = 60;
 export const preferredRegion = "icn1";
@@ -53,6 +58,24 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const quota = await getDownloadQuota(request);
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            "오늘의 엑셀 다운로드 한도(30회)를 모두 사용했습니다. 내일 자정(00:00)에 초기화됩니다.",
+          limit: quota.limit,
+          used: Math.min(quota.used, quota.limit),
+          remaining: 0,
+          resetAt: quota.resetAt,
+        },
+        {
+          status: 429,
+          headers: buildQuotaHeaders(quota),
+        }
+      );
+    }
+
     getApiKey();
 
     const result = await getCachedFinancials(corpCode, fsModeRaw as FsMode);
@@ -61,6 +84,7 @@ export async function GET(request: NextRequest) {
       order: orderRaw as YearOrder,
     });
 
+    const consumedQuota = await consumeDownloadQuota(request);
     const filename = buildExcelFilename(result);
     const encodedFilename = encodeURIComponent(filename);
 
@@ -70,7 +94,7 @@ export async function GET(request: NextRequest) {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="financials.xlsx"; filename*=UTF-8''${encodedFilename}`,
-        "Cache-Control": "no-store",
+        ...buildQuotaHeaders(consumedQuota),
       },
     });
   } catch (error) {

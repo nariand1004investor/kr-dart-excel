@@ -8,6 +8,7 @@ import { NextRequest } from "next/server";
 import { GET as searchGet } from "../src/app/api/search/route";
 import { GET as financialsGet } from "../src/app/api/financials/route";
 import { GET as exportGet } from "../src/app/api/export/route";
+import { GET as quotaGet } from "../src/app/api/export/quota/route";
 import {
   fetchSingleAccountAll,
   getListedCorps,
@@ -18,6 +19,15 @@ import {
   buildExcelFilename,
   buildFinancialsWorkbook,
 } from "../src/lib/excel/builder";
+import {
+  DAILY_DOWNLOAD_LIMIT,
+  QUOTA_COOKIE_NAME,
+  consumeDownloadQuota,
+  getDownloadQuota,
+  getKstQuotaWindow,
+  signQuotaCookieValue,
+  verifyQuotaCookieValue,
+} from "../src/lib/rate-limit/download-quota";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
@@ -790,7 +800,190 @@ async function run() {
   console.log(
     `- 가비아(079940) 검증 통과: BS=${gabiaBs.length}행, 전 연도(2016~2025) 유동/비유동자산 합계 일치 및 대차평균 VALID 확인`
   );
-  console.log("\n✅ 7절·혼합 헤더·나이스디앤비/나이스정보통신·가비아 모든 검증 시나리오 통과!");
+
+  console.log("\n=== [Scenario 8] 엑셀 다운로드 1일 30회 제한 및 쿼터 로직 검증 ===");
+  const prevUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
+
+  try {
+    const winBeforeMidnight = getKstQuotaWindow(new Date("2026-11-29T14:59:59.000Z"));
+    assert.equal(winBeforeMidnight.dateKey, "2026-11-29");
+    assert.equal(winBeforeMidnight.resetAt, "2026-11-30T00:00:00+09:00");
+    assert.equal(winBeforeMidnight.ttlSeconds, 1);
+
+    const winAtMidnight = getKstQuotaWindow(new Date("2026-11-29T15:00:00.000Z"));
+    assert.equal(winAtMidnight.dateKey, "2026-11-30");
+    assert.equal(winAtMidnight.resetAt, "2026-12-01T00:00:00+09:00");
+
+    const winYearEnd = getKstQuotaWindow(new Date("2026-12-31T15:00:00.000Z"));
+    assert.equal(winYearEnd.dateKey, "2027-01-01");
+    assert.equal(winYearEnd.resetAt, "2027-01-02T00:00:00+09:00");
+
+    const fixedNow = new Date("2026-11-29T02:00:00.000Z");
+    const currentWin = getKstQuotaWindow(fixedNow);
+    const validSigned = signQuotaCookieValue(currentWin.dateKey, 12);
+    assert.equal(verifyQuotaCookieValue(validSigned, currentWin.dateKey), 12);
+
+    const tamperedCount = validSigned.replace(`${currentWin.dateKey}:12`, `${currentWin.dateKey}:0`);
+    assert.equal(verifyQuotaCookieValue(tamperedCount, currentWin.dateKey), 0);
+    const tamperedSig = `${validSigned.slice(0, -1)}${validSigned.endsWith("A") ? "B" : "A"}`;
+    assert.equal(verifyQuotaCookieValue(tamperedSig, currentWin.dateKey), 0);
+    assert.equal(verifyQuotaCookieValue("malformed-cookie", currentWin.dateKey), 0);
+
+    const staleSigned = signQuotaCookieValue("2020-01-01", 25);
+    assert.equal(verifyQuotaCookieValue(staleSigned, currentWin.dateKey), 0);
+
+    let cookiePair = "";
+    for (let i = 1; i <= DAILY_DOWNLOAD_LIMIT; i++) {
+      const checkReq = new Request("http://localhost/api/export", {
+        headers: cookiePair ? { cookie: cookiePair } : undefined,
+      });
+      const before = await getDownloadQuota(checkReq, fixedNow);
+      assert.equal(before.allowed, true, `${i}회차 조회가 거부됨`);
+      assert.equal(before.used, i - 1);
+      assert.equal(before.remaining, DAILY_DOWNLOAD_LIMIT - (i - 1));
+
+      const after = await consumeDownloadQuota(checkReq, fixedNow);
+      assert.equal(after.used, i);
+      assert.equal(after.remaining, DAILY_DOWNLOAD_LIMIT - i);
+      assert(after.setCookieHeader?.includes(`${QUOTA_COOKIE_NAME}=`), `${i}회차 Set-Cookie 누락`);
+      cookiePair = after.setCookieHeader!.split(";")[0];
+    }
+
+    const blockedReq = new Request("http://localhost/api/export", {
+      headers: { cookie: cookiePair },
+    });
+    const blockedState = await getDownloadQuota(blockedReq, fixedNow);
+    assert.equal(blockedState.allowed, false, "31회차 사전 체크가 차단되지 않음");
+    assert.equal(blockedState.used, DAILY_DOWNLOAD_LIMIT);
+    assert.equal(blockedState.remaining, 0);
+    assert(blockedState.setCookieHeader?.includes(`${QUOTA_COOKIE_NAME}=`), "차단 응답용 Set-Cookie 누락");
+
+    const freshQuotaRes = await quotaGet(new NextRequest("http://localhost/api/export/quota"));
+    assert.equal(freshQuotaRes.status, 200);
+    assert.equal(freshQuotaRes.headers.get("cache-control"), "no-store");
+    const freshQuotaJson = (await freshQuotaRes.json()) as {
+      limit: number;
+      used: number;
+      remaining: number;
+      resetAt: string;
+    };
+    assert.equal(freshQuotaJson.limit, 30);
+    assert.equal(freshQuotaJson.used, 0);
+    assert.equal(freshQuotaJson.remaining, 30);
+
+    const liveWin = getKstQuotaWindow();
+    const count25Cookie = `${QUOTA_COOKIE_NAME}=${signQuotaCookieValue(liveWin.dateKey, 25)}`;
+    const used25QuotaRes = await quotaGet(
+      new NextRequest("http://localhost/api/export/quota", {
+        headers: { cookie: count25Cookie },
+      })
+    );
+    assert.equal(used25QuotaRes.status, 200);
+    const used25Json = (await used25QuotaRes.json()) as {
+      limit: number;
+      used: number;
+      remaining: number;
+    };
+    assert.equal(used25Json.used, 25);
+    assert.equal(used25Json.remaining, 5);
+
+    const count5Cookie = `${QUOTA_COOKIE_NAME}=${signQuotaCookieValue(liveWin.dateKey, 5)}`;
+    const badParamRes = await exportGet(
+      new NextRequest("http://localhost/api/export?corpCode=bad", {
+        headers: { cookie: count5Cookie },
+      })
+    );
+    assert.equal(badParamRes.status, 400);
+    assert.equal(badParamRes.headers.get("set-cookie"), null, "파라미터 오류 시 쿼터가 차감되면 안 됨");
+
+    const notFoundExportRes = await exportGet(
+      new NextRequest("http://localhost/api/export?corpCode=99999999", {
+        headers: { cookie: count5Cookie },
+      })
+    );
+    assert.equal(notFoundExportRes.status, 404);
+    assert.equal(notFoundExportRes.headers.get("set-cookie"), null, "404 오류 시 쿼터가 차감되면 안 됨");
+
+    const afterErrorQuotaRes = await quotaGet(
+      new NextRequest("http://localhost/api/export/quota", {
+        headers: { cookie: count5Cookie },
+      })
+    );
+    const afterErrorQuotaJson = (await afterErrorQuotaRes.json()) as {
+      used: number;
+      remaining: number;
+    };
+    assert.equal(afterErrorQuotaJson.used, 5);
+    assert.equal(afterErrorQuotaJson.remaining, 25);
+
+    const count29Cookie = `${QUOTA_COOKIE_NAME}=${signQuotaCookieValue(liveWin.dateKey, 29)}`;
+    const res30 = await exportGet(
+      new NextRequest(
+        "http://localhost/api/export?corpCode=00126380&fsMode=AUTO&unit=100000000&order=asc",
+        { headers: { cookie: count29Cookie } }
+      )
+    );
+    assert.equal(res30.status, 200);
+    assert.equal(res30.headers.get("x-ratelimit-limit"), "30");
+    assert.equal(res30.headers.get("x-ratelimit-remaining"), "0");
+    assert(res30.headers.get("x-ratelimit-reset"), "X-RateLimit-Reset 헤더 누락");
+    assert.equal(res30.headers.get("cache-control"), "no-store");
+    const setCookie30 = res30.headers.get("set-cookie");
+    assert(setCookie30?.startsWith(`${QUOTA_COOKIE_NAME}=`), "30회차 Set-Cookie 누락");
+
+    const count30Cookie = setCookie30!.split(";")[0];
+    const res31 = await exportGet(
+      new NextRequest(
+        "http://localhost/api/export?corpCode=00126380&fsMode=AUTO&unit=100000000&order=asc",
+        { headers: { cookie: count30Cookie } }
+      )
+    );
+    assert.equal(res31.status, 429);
+    assert.equal(res31.headers.get("x-ratelimit-limit"), "30");
+    assert.equal(res31.headers.get("x-ratelimit-remaining"), "0");
+    assert(res31.headers.get("x-ratelimit-reset"), "429 응답 X-RateLimit-Reset 헤더 누락");
+    assert.equal(res31.headers.get("cache-control"), "no-store");
+    assert(res31.headers.get("set-cookie")?.startsWith(`${QUOTA_COOKIE_NAME}=`), "429 응답 Set-Cookie 누락");
+
+    const res31Body = (await res31.json()) as {
+      error: string;
+      limit: number;
+      used: number;
+      remaining: number;
+      resetAt: string;
+    };
+    assert.equal(
+      res31Body.error,
+      "오늘의 엑셀 다운로드 한도(30회)를 모두 사용했습니다. 내일 자정(00:00)에 초기화됩니다."
+    );
+    assert.equal(res31Body.limit, 30);
+    assert.equal(res31Body.used, 30);
+    assert.equal(res31Body.remaining, 0);
+    assert(res31Body.resetAt.endsWith("+09:00"), `resetAt 포맷 오류: ${res31Body.resetAt}`);
+
+    const previewResWhenExhausted = await financialsGet(
+      new NextRequest("http://localhost/api/financials?corpCode=00126380&fsMode=AUTO", {
+        headers: { cookie: count30Cookie },
+      })
+    );
+    assert.equal(previewResWhenExhausted.status, 200, "쿼터 소진 후에도 웹 재무제표 조회는 허용되어야 함");
+
+    console.log(
+      "- 다운로드 쿼터 검증 통과: KST 자정 윈도우·HMAC 위변조 방어·30회 차감/31회 429 차단·실패 미차감·웹 조회 무제한 확인"
+    );
+  } finally {
+    if (prevUpstashUrl !== undefined) {
+      process.env.UPSTASH_REDIS_REST_URL = prevUpstashUrl;
+    }
+    if (prevUpstashToken !== undefined) {
+      process.env.UPSTASH_REDIS_REST_TOKEN = prevUpstashToken;
+    }
+  }
+
+  console.log("\n✅ 7절·혼합 헤더·나이스디앤비/나이스정보통신·가비아·다운로드 쿼터 모든 검증 시나리오 통과!");
 }
 
 run().catch((err) => {

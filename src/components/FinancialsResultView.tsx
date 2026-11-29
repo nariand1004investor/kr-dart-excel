@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type {
+  DownloadQuotaInfo,
   ExcelUnit,
   FinancialsResult,
   FsDiv,
@@ -15,6 +16,8 @@ interface FinancialsResultViewProps {
   order: YearOrder;
   isDownloading: boolean;
   downloadError: string | null;
+  downloadQuota: DownloadQuotaInfo | null;
+  isQuotaExhaustedBannerVisible: boolean;
   onDownloadExcel: () => void;
 }
 
@@ -95,11 +98,20 @@ export default function FinancialsResultView({
   order,
   isDownloading,
   downloadError,
+  downloadQuota,
+  isQuotaExhaustedBannerVisible,
   onDownloadExcel,
 }: FinancialsResultViewProps) {
   const [activeTab, setActiveTab] = useState<StatementDiv>("BS");
   const [accountFilter, setAccountFilter] = useState("");
   const [showXbrlCode, setShowXbrlCode] = useState(false);
+
+  const isQuotaExhausted =
+    downloadQuota !== null && downloadQuota.remaining <= 0;
+  const isQuotaLow =
+    downloadQuota !== null &&
+    downloadQuota.remaining > 0 &&
+    downloadQuota.remaining <= 5;
 
   const isMixed = useMemo(() => {
     const seen = new Set<FsDiv>();
@@ -245,58 +257,96 @@ export default function FinancialsResultView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onDownloadExcel}
-            disabled={isDownloading}
-            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
-          >
-            {isDownloading ? (
-              <>
-                <svg
-                  className="h-4 w-4 animate-spin"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
+          <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onDownloadExcel}
+              disabled={isDownloading || isQuotaExhausted}
+              className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold shadow-xs transition-colors ${
+                isQuotaExhausted
+                  ? "cursor-not-allowed bg-gray-200 text-gray-500"
+                  : "cursor-pointer bg-blue-600 text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
+              }`}
+            >
+              {isDownloading ? (
+                <>
+                  <svg
+                    className="h-4 w-4 animate-spin"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    />
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                    />
+                  </svg>
+                  엑셀 생성 중...
+                </>
+              ) : isQuotaExhausted ? (
+                "오늘 다운로드 한도 소진"
+              ) : (
+                <>
+                  <svg
+                    className="h-4 w-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
                     stroke="currentColor"
-                    strokeWidth="4"
-                  />
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                  />
-                </svg>
-                엑셀 생성 중...
-              </>
-            ) : (
-              <>
-                <svg
-                  className="h-4 w-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"
-                  />
-                </svg>
-                엑셀 다운로드 (.xlsx)
-              </>
+                    strokeWidth="2"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"
+                    />
+                  </svg>
+                  엑셀 다운로드 (.xlsx)
+                </>
+              )}
+            </button>
+
+            {downloadQuota !== null && (
+              <p
+                className={`text-center sm:text-right text-xs tabular-nums ${
+                  isQuotaExhausted
+                    ? "font-semibold text-red-600"
+                    : isQuotaLow
+                      ? "font-semibold text-orange-600"
+                      : "font-medium text-gray-500"
+                }`}
+              >
+                오늘 남은 다운로드: {downloadQuota.remaining} /{" "}
+                {downloadQuota.limit}회
+              </p>
             )}
-          </button>
+          </div>
         </div>
 
-        {(data.warnings.length > 0 || downloadError) && (
+        {(data.warnings.length > 0 ||
+          downloadError ||
+          isQuotaExhaustedBannerVisible) && (
           <div className="mt-3.5 space-y-1.5 border-t border-gray-100 pt-3">
+            {isQuotaExhaustedBannerVisible && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+              >
+                <span className="mt-1 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                <span>
+                  오늘의 엑셀 다운로드 한도({downloadQuota?.limit ?? 30}회)에
+                  도달했습니다. 내일 자정(KST 00:00)에 초기화됩니다. 웹에서
+                  재무제표 조회는 계속 이용하실 수 있습니다.
+                </span>
+              </div>
+            )}
             {data.warnings.map((warning, idx) => (
               <p
                 key={idx}

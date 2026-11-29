@@ -93,3 +93,10 @@ export interface FinancialsResult {
   statements: Record<StatementDiv, NormalizedStatement>;
   warnings: string[];
 }
+
+export interface DownloadQuotaInfo {
+  limit: number;
+  used: number;
+  remaining: number;
+  resetAt: string;
+}

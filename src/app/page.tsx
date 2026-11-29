@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import FinancialsResultView from "@/components/FinancialsResultView";
 import LoadingSkeleton from "@/components/LoadingSkeleton";
 import SearchBar from "@/components/SearchBar";
 import SettingsModal from "@/components/SettingsModal";
 import type {
   CorpItem,
+  DownloadQuotaInfo,
   ExcelUnit,
   FinancialsResult,
   FsMode,
@@ -116,9 +117,51 @@ export default function HomePage() {
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloadQuota, setDownloadQuota] = useState<DownloadQuotaInfo | null>(
+    null
+  );
+  const [quotaExhaustedBanner, setQuotaExhaustedBanner] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const financialsAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch("/api/export/quota", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const quota = await readSafeJsonResponse<DownloadQuotaInfo>(
+          res,
+          "다운로드 한도 정보를 불러오지 못했습니다."
+        );
+        if (
+          typeof quota.limit === "number" &&
+          typeof quota.remaining === "number"
+        ) {
+          const clampedRemaining = Math.max(0, quota.remaining);
+          setDownloadQuota({
+            limit: quota.limit,
+            used:
+              typeof quota.used === "number"
+                ? quota.used
+                : Math.max(0, quota.limit - clampedRemaining),
+            remaining: clampedRemaining,
+            resetAt: typeof quota.resetAt === "string" ? quota.resetAt : "",
+          });
+          if (clampedRemaining <= 0) {
+            setQuotaExhaustedBanner(true);
+          }
+        }
+      } catch {
+        // Ignore AbortError or transient quota lookup failures on mount
+      }
+    })();
+
+    return () => controller.abort();
+  }, []);
 
   const loadFinancials = useCallback(
     async (corp: CorpItem, targetFsMode: FsMode) => {
@@ -166,6 +209,12 @@ export default function HomePage() {
       const targetCorp = corpOverride ?? data?.corp ?? selectedCorp;
       if (!targetCorp) return;
 
+      if (downloadQuota && downloadQuota.remaining <= 0) {
+        setQuotaExhaustedBanner(true);
+        setDownloadError(null);
+        return;
+      }
+
       const targetMode = modeOverride ?? fsMode;
       setIsDownloading(true);
       setDownloadError(null);
@@ -178,6 +227,31 @@ export default function HomePage() {
           order,
         });
         const res = await fetch(`/api/export?${params.toString()}`);
+
+        if (res.status === 429) {
+          let limit = downloadQuota?.limit ?? 30;
+          let resetAt = downloadQuota?.resetAt ?? "";
+          try {
+            const record = await parseJsonObject(res);
+            if (typeof record.limit === "number" && record.limit > 0) {
+              limit = record.limit;
+            }
+            if (typeof record.resetAt === "string") {
+              resetAt = record.resetAt;
+            }
+          } catch {
+            // Non-JSON 429 response still updates local quota state
+          }
+          setDownloadQuota({
+            limit,
+            used: limit,
+            remaining: 0,
+            resetAt,
+          });
+          setQuotaExhaustedBanner(true);
+          setDownloadError(null);
+          return;
+        }
 
         if (!res.ok) {
           throw new Error(
@@ -202,6 +276,34 @@ export default function HomePage() {
               "엑셀 파일 생성 중 오류가 발생했습니다."
             )
           );
+        }
+
+        const remainingHeader = res.headers.get("x-ratelimit-remaining");
+        const limitHeader = res.headers.get("x-ratelimit-limit");
+        const resetHeader = res.headers.get("x-ratelimit-reset");
+        if (remainingHeader !== null) {
+          const parsedRemaining = Number(remainingHeader);
+          const parsedLimit =
+            limitHeader !== null
+              ? Number(limitHeader)
+              : (downloadQuota?.limit ?? 30);
+          if (
+            Number.isFinite(parsedRemaining) &&
+            Number.isFinite(parsedLimit) &&
+            parsedLimit > 0
+          ) {
+            const clampedRemaining = Math.max(0, Math.round(parsedRemaining));
+            const resolvedLimit = Math.round(parsedLimit);
+            setDownloadQuota((prev) => ({
+              limit: resolvedLimit,
+              used: Math.max(0, resolvedLimit - clampedRemaining),
+              remaining: clampedRemaining,
+              resetAt: prev?.resetAt || resetHeader || "",
+            }));
+            if (clampedRemaining <= 0) {
+              setQuotaExhaustedBanner(true);
+            }
+          }
         }
 
         const blob = await res.blob();
@@ -229,7 +331,7 @@ export default function HomePage() {
         setIsDownloading(false);
       }
     },
-    [data?.corp, selectedCorp, fsMode, unit, order]
+    [data?.corp, selectedCorp, fsMode, unit, order, downloadQuota]
   );
 
   const handleSelectCorp = useCallback(
@@ -487,6 +589,11 @@ export default function HomePage() {
                 order={order}
                 isDownloading={isDownloading}
                 downloadError={downloadError}
+                downloadQuota={downloadQuota}
+                isQuotaExhaustedBannerVisible={
+                  quotaExhaustedBanner ||
+                  (downloadQuota !== null && downloadQuota.remaining <= 0)
+                }
                 onDownloadExcel={() => void handleDownloadExcel()}
               />
             )}
