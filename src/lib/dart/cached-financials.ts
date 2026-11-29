@@ -3,7 +3,7 @@ import { DartApiError } from "./client";
 import { fetchTenYearFinancials } from "./fetcher";
 import type { FinancialsResult, FsMode } from "./types";
 
-export const FINANCIALS_CACHE_VERSION = "v2";
+export const FINANCIALS_CACHE_VERSION = "v4";
 const CACHE_REVALIDATE_SECONDS = 86400; // 24 hours
 
 async function fetchVerifiedFinancials(

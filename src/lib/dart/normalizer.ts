@@ -296,117 +296,120 @@ interface KeyedEntry {
   section: number;
 }
 
+function isOwnersOfParentEquityName(norm: string): boolean {
+  return (
+    /^지배기업의?소유주?(?:에게귀속되는)?(?:지분|자본)$/.test(norm) ||
+    norm === "지배기업지분"
+  );
+}
+
+function classifyBsSection(
+  accountId: string | null,
+  displayName: string,
+  currentCtx: number
+): { section: number; nextCtx: number } {
+  const id = accountId ?? "";
+  const norm = normalizeAccountName(displayName).replace(/[ㆍ·\-]/g, "");
+
+  if (id === "ifrs-full_CurrentAssets" || norm === "유동자산" || norm === "유동자산합계") {
+    return { section: 10, nextCtx: 11 };
+  }
+  if (
+    id === "ifrs-full_NoncurrentAssets" ||
+    norm === "비유동자산" ||
+    norm === "비유동자산합계"
+  ) {
+    return { section: 20, nextCtx: 21 };
+  }
+  if (
+    id === "ifrs-full_Assets" ||
+    norm === "자산총계" ||
+    norm === "자산합계" ||
+    norm === "총자산"
+  ) {
+    return { section: 30, nextCtx: currentCtx };
+  }
+  if (
+    id === "ifrs-full_CurrentLiabilities" ||
+    norm === "유동부채" ||
+    norm === "유동부채합계"
+  ) {
+    return { section: 40, nextCtx: 41 };
+  }
+  if (
+    id === "ifrs-full_NoncurrentLiabilities" ||
+    norm === "비유동부채" ||
+    norm === "비유동부채합계"
+  ) {
+    return { section: 50, nextCtx: 51 };
+  }
+  if (
+    id === "ifrs-full_Liabilities" ||
+    norm === "부채총계" ||
+    norm === "부채합계" ||
+    norm === "총부채"
+  ) {
+    return { section: 60, nextCtx: currentCtx };
+  }
+  if (
+    id === "ifrs-full_Equity" ||
+    norm === "자본총계" ||
+    norm === "자본합계" ||
+    norm === "총자본"
+  ) {
+    // In 2023+ XBRL, Equity total appears immediately before Equity children
+    return { section: 80, nextCtx: 70 };
+  }
+  if (
+    id === "ifrs-full_EquityAndLiabilities" ||
+    norm === "자본과부채총계" ||
+    norm === "부채와자본총계" ||
+    norm === "부채및자본총계" ||
+    norm === "자본및부채총계"
+  ) {
+    // In 2023+ XBRL, CurrentLiabilities may appear right after EquityAndLiabilities
+    return { section: 90, nextCtx: 45 };
+  }
+  if (
+    id === "ifrs-full_EquityAttributableToOwnersOfParent" ||
+    id === "ifrs-full_IssuedCapital" ||
+    id === "ifrs-full_SharePremium" ||
+    id === "dart_CapitalSurplus" ||
+    id === "dart_OtherCapitalSurplus" ||
+    id === "ifrs-full_AdditionalPaidinCapital" ||
+    id === "dart_ElementsOfOtherStockholdersEquity" ||
+    id === "dart_OtherComprehensiveIncomeLossAccumulatedAmount" ||
+    id === "ifrs-full_RetainedEarnings" ||
+    id === "ifrs-full_NoncontrollingInterests" ||
+    id === "dart_ContributedEquity" ||
+    isOwnersOfParentEquityName(norm) ||
+    norm === "자본금" ||
+    norm === "주식발행초과금" ||
+    norm === "자본잉여금" ||
+    norm === "기타자본잉여금" ||
+    norm === "기타불입자본" ||
+    norm === "기타자본" ||
+    norm === "기타자본구성요소" ||
+    norm === "기타포괄손익누계액" ||
+    norm === "자본조정" ||
+    norm === "이익잉여금" ||
+    norm === "이익잉여금(결손금)" ||
+    norm === "비지배지분" ||
+    norm === "납입자본"
+  ) {
+    return { section: 70, nextCtx: 70 };
+  }
+
+  return { section: currentCtx, nextCtx: currentCtx };
+}
+
 function tagBsSections(entries: KeyedEntry[]): void {
   let ctx = 15; // unclassified asset default before explicit headers
 
   for (const entry of entries) {
-    const id = entry.accountId ?? "";
-    const norm = normalizeAccountName(entry.displayName).replace(/[ㆍ·\-]/g, "");
-
-    if (id === "ifrs-full_CurrentAssets" || norm === "유동자산" || norm === "유동자산합계") {
-      entry.section = 10;
-      ctx = 11;
-      continue;
-    }
-    if (
-      id === "ifrs-full_NoncurrentAssets" ||
-      norm === "비유동자산" ||
-      norm === "비유동자산합계"
-    ) {
-      entry.section = 20;
-      ctx = 21;
-      continue;
-    }
-    if (
-      id === "ifrs-full_Assets" ||
-      norm === "자산총계" ||
-      norm === "자산합계" ||
-      norm === "총자산"
-    ) {
-      entry.section = 30;
-      continue;
-    }
-    if (
-      id === "ifrs-full_CurrentLiabilities" ||
-      norm === "유동부채" ||
-      norm === "유동부채합계"
-    ) {
-      entry.section = 40;
-      ctx = 41;
-      continue;
-    }
-    if (
-      id === "ifrs-full_NoncurrentLiabilities" ||
-      norm === "비유동부채" ||
-      norm === "비유동부채합계"
-    ) {
-      entry.section = 50;
-      ctx = 51;
-      continue;
-    }
-    if (
-      id === "ifrs-full_Liabilities" ||
-      norm === "부채총계" ||
-      norm === "부채합계" ||
-      norm === "총부채"
-    ) {
-      entry.section = 60;
-      continue;
-    }
-    if (
-      id === "ifrs-full_Equity" ||
-      norm === "자본총계" ||
-      norm === "자본합계" ||
-      norm === "총자본"
-    ) {
-      entry.section = 80;
-      // In 2023+ XBRL, Equity total appears immediately before Equity children
-      ctx = 70;
-      continue;
-    }
-    if (
-      id === "ifrs-full_EquityAndLiabilities" ||
-      norm === "자본과부채총계" ||
-      norm === "부채와자본총계" ||
-      norm === "부채및자본총계" ||
-      norm === "자본및부채총계"
-    ) {
-      entry.section = 90;
-      // In 2023+ XBRL, CurrentLiabilities may appear right after EquityAndLiabilities
-      ctx = 45;
-      continue;
-    }
-    if (
-      id === "ifrs-full_EquityAttributableToOwnersOfParent" ||
-      id === "ifrs-full_IssuedCapital" ||
-      id === "ifrs-full_SharePremium" ||
-      id === "dart_CapitalSurplus" ||
-      id === "dart_OtherCapitalSurplus" ||
-      id === "ifrs-full_AdditionalPaidinCapital" ||
-      id === "dart_ElementsOfOtherStockholdersEquity" ||
-      id === "ifrs-full_RetainedEarnings" ||
-      id === "ifrs-full_NoncontrollingInterests" ||
-      id === "dart_ContributedEquity" ||
-      norm === "지배기업소유주지분" ||
-      norm === "지배기업의소유주지분" ||
-      norm === "지배기업의소유주에게귀속되는자본" ||
-      norm === "자본금" ||
-      norm === "주식발행초과금" ||
-      norm === "자본잉여금" ||
-      norm === "기타자본잉여금" ||
-      norm === "기타불입자본" ||
-      norm === "기타자본구성요소" ||
-      norm === "이익잉여금" ||
-      norm === "이익잉여금(결손금)" ||
-      norm === "비지배지분" ||
-      norm === "납입자본"
-    ) {
-      entry.section = 70;
-      ctx = 70;
-      continue;
-    }
-
-    entry.section = ctx;
+    const res = classifyBsSection(entry.accountId, entry.displayName, ctx);
+    entry.section = res.section;
+    ctx = res.nextCtx;
   }
 }
 
@@ -878,6 +881,13 @@ function tagCfSections(entries: KeyedEntry[]): void {
   }
 }
 
+interface GroupedYearEntry {
+  entry: ExtractedRowEntry;
+  baseKey: string;
+  scope: string;
+  preSection: number;
+}
+
 function assignKeysForYearEntries(
   div: StatementDiv,
   entries: ExtractedRowEntry[]
@@ -889,7 +899,8 @@ function assignKeysForYearEntries(
     return a.originalIndex - b.originalIndex;
   });
 
-  const groups = new Map<string, ExtractedRowEntry[]>();
+  const groups = new Map<string, GroupedYearEntry[]>();
+  let bsCtx = 15;
 
   for (const entry of sorted) {
     const normalizedId = normalizeAccountId(entry.raw.account_id);
@@ -897,33 +908,49 @@ function assignKeysForYearEntries(
     const baseKey =
       normalizedId ?? `custom:${normalizeAccountName(rawName)}`;
 
-    const group = groups.get(baseKey);
+    let preSection = 0;
+    let scope = "";
+    if (div === "BS") {
+      const cls = classifyBsSection(normalizedId, rawName, bsCtx);
+      preSection = cls.section;
+      bsCtx = cls.nextCtx;
+      scope = getSectionBucket("BS", preSection);
+    }
+
+    const groupKey = scope ? `${scope}::${baseKey}` : baseKey;
+    const item: GroupedYearEntry = { entry, baseKey, scope, preSection };
+
+    const group = groups.get(groupKey);
     if (group) {
-      group.push(entry);
+      group.push(item);
     } else {
-      groups.set(baseKey, [entry]);
+      groups.set(groupKey, [item]);
     }
   }
 
   const keyed: KeyedEntry[] = [];
-  const usedKeys = new Set<string>();
+  const usedScopedKeys = new Set<string>();
 
-  for (const [baseKey, group] of groups.entries()) {
+  for (const group of groups.values()) {
+    const baseKey = group[0].baseKey;
+    const scopePrefix = group[0].scope ? `${group[0].scope}::` : "";
+
     // Primary row: first row with account_detail === "-" or "", otherwise first in ord order
     let primaryIndex = group.findIndex((item) => {
-      const detail = (item.raw.account_detail ?? "").trim();
+      const detail = (item.entry.raw.account_detail ?? "").trim();
       return !detail || detail === "-";
     });
     if (primaryIndex === -1) {
       primaryIndex = 0;
     }
 
-    const primaryEntry = group[primaryIndex];
+    const primaryEntry = group[primaryIndex].entry;
     const primaryName =
       (primaryEntry.raw.account_nm ?? "").trim() || "(계정과목 미상)";
     const primaryNormName = normalizeAccountName(primaryName);
 
-    group.forEach((entry, idxInGroup) => {
+    group.forEach((item, idxInGroup) => {
+      const { entry, preSection } = item;
       const normalizedId = normalizeAccountId(entry.raw.account_id);
       const isStd = normalizedId !== null;
       const rawName = (entry.raw.account_nm ?? "").trim() || "(계정과목 미상)";
@@ -937,7 +964,7 @@ function assignKeysForYearEntries(
           const detailNorm = normalizeAccountName(detail);
           let candidate = `${baseKey}::detail:${detailNorm}`;
           let seq = 2;
-          while (usedKeys.has(candidate)) {
+          while (usedScopedKeys.has(`${scopePrefix}${candidate}`)) {
             candidate = `${baseKey}::detail:${detailNorm}#${seq++}`;
           }
           finalKey = candidate;
@@ -949,26 +976,26 @@ function assignKeysForYearEntries(
           if (normName !== primaryNormName) {
             let candidate = `${baseKey}::nm:${normName}`;
             let seq = 2;
-            while (usedKeys.has(candidate)) {
+            while (usedScopedKeys.has(`${scopePrefix}${candidate}`)) {
               candidate = `${baseKey}::nm:${normName}#${seq++}`;
             }
             finalKey = candidate;
           } else {
             let candidate = `${baseKey}::dup:${idxInGroup}`;
             let seq = 2;
-            while (usedKeys.has(candidate)) {
+            while (usedScopedKeys.has(`${scopePrefix}${candidate}`)) {
               candidate = `${baseKey}::dup:${idxInGroup}#${seq++}`;
             }
             finalKey = candidate;
           }
         }
       } else {
-        while (usedKeys.has(finalKey)) {
+        while (usedScopedKeys.has(`${scopePrefix}${finalKey}`)) {
           finalKey = `${baseKey}::p`;
         }
       }
 
-      usedKeys.add(finalKey);
+      usedScopedKeys.add(`${scopePrefix}${finalKey}`);
       keyed.push({
         key: finalKey,
         accountId: normalizedId,
@@ -977,7 +1004,7 @@ function assignKeysForYearEntries(
         amount: entry.amount,
         ord: entry.ord,
         originalIndex: entry.originalIndex,
-        section: 0,
+        section: preSection,
       });
     });
   }
@@ -1059,7 +1086,11 @@ function getSectionBucket(div: StatementDiv, section: number): string {
 const EXACT_NAME_SYNONYMS: Record<string, string> = {
   // BS
   지배기업의소유주에게귀속되는자본: "지배기업소유주지분",
+  지배기업소유주에게귀속되는자본: "지배기업소유주지분",
+  지배기업의소유주에게귀속되는지분: "지배기업소유주지분",
+  지배기업소유주에게귀속되는지분: "지배기업소유주지분",
   지배기업의소유주지분: "지배기업소유주지분",
+  지배기업소유지분: "지배기업소유주지분",
   매출채권및기타유동채권: "매출채권및기타채권",
   장기성매출채권및기타채권: "장기매출채권및기타채권",
   장기매출채권및기타비유동채권: "장기매출채권및기타채권",
@@ -1626,7 +1657,7 @@ function sortRowsCanonically(
 }
 
 const BS_CONTRA_ID_RE =
-  /AllowanceFor|AccumulatedDepreciation|AccumulatedAmortisation|AccumulatedImpairment|PresentValueDiscount|GovernmentGrant|TreasuryShares|DiscountOnBonds|LossValuation|ValuationAllowance|Contra/i;
+  /AllowanceFor|AccumulatedDepreciation|AccumulatedAmortisation|AccumulatedImpairment|PresentValueDiscount|GovernmentGrant|TreasuryShares|DiscountOnBonds|BondDiscount|ConversionRightsAdjustment|ExchangeableRightsAdjustment|WarrantAdjustment|ShareWarrantsAdjustment|LossValuation|ValuationAllowance|Contra(?!ct)/i;
 
 const BS_CONTRA_NAME_TOKENS = [
   "대손충당금",
@@ -1638,18 +1669,70 @@ const BS_CONTRA_NAME_TOKENS = [
   "정부보조금",
   "국고보조금",
   "할인발행차금",
+  "전환권조정",
+  "교환권조정",
+  "신주인수권조정",
+  "차감계정",
   "매도가능금융자산평가손실",
 ];
 
-function isBsContraAccount(entry: KeyedEntry): boolean {
-  if (entry.accountId && BS_CONTRA_ID_RE.test(entry.accountId)) {
+const BS_LIABILITY_CONTRA_ID_RE =
+  /FairValueOfPlanAssets|PlanAssets|InvestedAssetForPostemploymentBenefit|NationalPension|RetirementInsuranceDeposit/i;
+
+const BS_LIABILITY_CONTRA_NAME_TOKENS = [
+  "사외적립자산",
+  "퇴직연금운용자산",
+  "퇴직급여운용자산",
+  "국민연금전환금",
+  "퇴직보험예치금",
+];
+
+const BS_EQUITY_CONTRA_ID_RE = /LossesCumulativeEffect/i;
+
+const BS_EQUITY_CONTRA_NAME_TOKENS = ["해외사업환산손실"];
+
+function hasBsContraIdOnly(entry: KeyedEntry): boolean {
+  const id = entry.accountId ?? "";
+  if (!id) {
+    return false;
+  }
+  if (BS_CONTRA_ID_RE.test(id)) {
     return true;
   }
+  if ((entry.section === 41 || entry.section === 51) && BS_LIABILITY_CONTRA_ID_RE.test(id)) {
+    return true;
+  }
+  if (entry.section === 70 && BS_EQUITY_CONTRA_ID_RE.test(id)) {
+    return true;
+  }
+  return false;
+}
+
+function isBsContraName(entry: KeyedEntry): boolean {
   const norm = normalizeAccountName(entry.displayName).replace(/[ㆍ·\-]/g, "");
   if (norm === "자기주식" || norm === "자기주식의취득") {
     return true;
   }
-  return BS_CONTRA_NAME_TOKENS.some((token) => norm.includes(token));
+  if (BS_CONTRA_NAME_TOKENS.some((token) => norm.includes(token))) {
+    return true;
+  }
+  if (
+    (entry.section === 41 || entry.section === 51) &&
+    BS_LIABILITY_CONTRA_NAME_TOKENS.some((token) => norm.includes(token))
+  ) {
+    return true;
+  }
+  if (
+    entry.section === 70 &&
+    BS_EQUITY_CONTRA_NAME_TOKENS.some((token) => norm.includes(token))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isBsContraAccount(entry: KeyedEntry): boolean {
+  return hasBsContraIdOnly(entry) || isBsContraName(entry);
 }
 
 function signedBsContribution(entry: KeyedEntry): number {
@@ -1675,9 +1758,7 @@ function isProtectedFromRollingUp(entry: KeyedEntry): boolean {
   }
   const norm = normalizeAccountName(entry.displayName).replace(/[ㆍ·\-]/g, "");
   return (
-    norm === "지배기업소유주지분" ||
-    norm === "지배기업의소유주지분" ||
-    norm === "지배기업의소유주에게귀속되는자본" ||
+    isOwnersOfParentEquityName(norm) ||
     norm === "비지배지분" ||
     norm === "납입자본"
   );
@@ -1699,6 +1780,7 @@ function isProtectedChild(entry: KeyedEntry): boolean {
   }
   const norm = normalizeAccountName(entry.displayName).replace(/[ㆍ·\-]/g, "");
   return (
+    isOwnersOfParentEquityName(norm) ||
     norm === "자본금" ||
     norm === "이익잉여금" ||
     norm === "이익잉여금(결손금)" ||
@@ -1716,55 +1798,53 @@ interface RollupPair {
   childKey: string;
 }
 
-function dedupeBsSectionItems(
-  items: KeyedEntry[],
-  sectionTotal: number | null
-): { kept: KeyedEntry[]; removedPairs: RollupPair[] } {
-  if (items.length <= 1) {
-    return { kept: items, removedPairs: [] };
-  }
+function removeZeroParentGrossContraRollups(
+  work: KeyedEntry[],
+  removedPairs: RollupPair[]
+): number {
+  let removedSignedDelta = 0;
 
-  let currentSum = items.reduce((acc, x) => acc + signedBsContribution(x), 0);
-  const initialDiff =
-    sectionTotal !== null ? Math.abs(currentSum - sectionTotal) : 0;
-
-  // Short-circuit: if items already sum to sectionTotal, report has zero duplicate roll-ups
-  if (sectionTotal !== null && initialDiff <= bsTolerance(sectionTotal)) {
-    return { kept: items, removedPairs: [] };
-  }
-
-  const work = [...items];
-  const removedPairs: RollupPair[] = [];
-
-  // Bottom-up (right-to-left) recursive roll-up reduction
   for (let i = work.length - 2; i >= 0; i--) {
-    if (
-      sectionTotal !== null &&
-      Math.abs(currentSum - sectionTotal) <= bsTolerance(sectionTotal)
-    ) {
-      break;
-    }
-
     const parent = work[i];
     if (
-      parent.amount === 0 ||
+      parent.amount !== 0 ||
       isBsContraAccount(parent) ||
       isProtectedFromRollingUp(parent)
     ) {
       continue;
     }
 
-    const parentTol = bsTolerance(parent.amount);
+    if (isBsContraAccount(work[i + 1])) {
+      continue;
+    }
+
     let subSum = 0;
+    let hasNonZero = false;
+    let hasContra = false;
+    let maxChildAbs = 0;
 
     for (let j = i + 1; j < work.length; j++) {
-      if (isProtectedChild(work[j])) {
+      const child = work[j];
+      if (isProtectedChild(child)) {
         break;
       }
 
-      subSum += signedBsContribution(work[j]);
+      if (child.amount !== 0) {
+        hasNonZero = true;
+        maxChildAbs = Math.max(maxChildAbs, Math.abs(child.amount));
+      }
+      if (isBsContraAccount(child)) {
+        hasContra = true;
+      }
 
-      if (Math.abs(subSum - parent.amount) <= parentTol) {
+      subSum += signedBsContribution(child);
+
+      if (
+        j >= i + 2 &&
+        hasNonZero &&
+        hasContra &&
+        Math.abs(subSum) <= bsTolerance(maxChildAbs)
+      ) {
         let endJ = j;
         while (
           endJ + 1 < work.length &&
@@ -1778,22 +1858,163 @@ function dedupeBsSectionItems(
           removedPairs.push({ parentKey: parent.key, childKey: work[k].key });
         }
         work.splice(i + 1, endJ - i);
-        currentSum -= subSum;
+        removedSignedDelta += subSum;
         break;
       }
     }
   }
 
-  // Global section safety guard: revert if reductions did not improve alignment with sectionTotal
+  return removedSignedDelta;
+}
+
+function normalizeStandaloneContraSigns(
+  work: KeyedEntry[],
+  sectionTotal: number | null
+): void {
+  if (sectionTotal === null) {
+    return;
+  }
+
+  const tol = bsTolerance(sectionTotal);
+  const rawSum = work.reduce((acc, x) => acc + x.amount, 0);
+  const signedSum = work.reduce((acc, x) => acc + signedBsContribution(x), 0);
+
+  if (
+    Math.abs(rawSum - sectionTotal) > tol &&
+    Math.abs(signedSum - sectionTotal) <= tol
+  ) {
+    for (const entry of work) {
+      if (isBsContraAccount(entry) && entry.amount > 0) {
+        entry.amount = -entry.amount;
+      }
+    }
+    return;
+  }
+
+  // Case 2: non-contra account name tagged with a contra XBRL ID stored negatively
+  if (Math.abs(rawSum - sectionTotal) > tol) {
+    const misTaggedNegatives = work.filter(
+      (entry) =>
+        entry.amount < 0 && hasBsContraIdOnly(entry) && !isBsContraName(entry)
+    );
+    if (misTaggedNegatives.length > 0) {
+      const candidateSet = new Set(misTaggedNegatives);
+      const flippedSum = work.reduce(
+        (acc, x) => acc + (candidateSet.has(x) ? Math.abs(x.amount) : x.amount),
+        0
+      );
+      if (Math.abs(flippedSum - sectionTotal) <= tol) {
+        for (const entry of misTaggedNegatives) {
+          entry.amount = Math.abs(entry.amount);
+        }
+      }
+    }
+  }
+}
+
+function dedupeBsSectionItems(
+  items: KeyedEntry[],
+  sectionTotal: number | null,
+  normalizeTopLevelContraSign = false
+): { kept: KeyedEntry[]; removedPairs: RollupPair[] } {
+  if (items.length <= 1) {
+    if (normalizeTopLevelContraSign) {
+      normalizeStandaloneContraSigns(items, sectionTotal);
+    }
+    return { kept: items, removedPairs: [] };
+  }
+
+  let currentSum = items.reduce((acc, x) => acc + signedBsContribution(x), 0);
+  const rawSum = items.reduce((acc, x) => acc + x.amount, 0);
+  const initialDiff =
+    sectionTotal !== null ? Math.abs(currentSum - sectionTotal) : 0;
+
+  // Short-circuit only when both signed sum and stored raw sum match sectionTotal
+  if (
+    sectionTotal !== null &&
+    initialDiff <= bsTolerance(sectionTotal) &&
+    Math.abs(rawSum - sectionTotal) <= bsTolerance(sectionTotal)
+  ) {
+    return { kept: items, removedPairs: [] };
+  }
+
+  const work = [...items];
+  const removedPairs: RollupPair[] = [];
+
+  // Handle 0-valued parents wrapping gross + contra children that cancel to ~0
+  currentSum -= removeZeroParentGrossContraRollups(work, removedPairs);
+
+  const postZeroDiff =
+    sectionTotal !== null ? Math.abs(currentSum - sectionTotal) : 0;
+
+  // Bottom-up (right-to-left) recursive roll-up reduction for non-zero parents
+  if (sectionTotal === null || postZeroDiff > bsTolerance(sectionTotal)) {
+    for (let i = work.length - 2; i >= 0; i--) {
+      if (
+        sectionTotal !== null &&
+        Math.abs(currentSum - sectionTotal) <= bsTolerance(sectionTotal)
+      ) {
+        break;
+      }
+
+      const parent = work[i];
+      if (
+        parent.amount === 0 ||
+        isBsContraAccount(parent) ||
+        isProtectedFromRollingUp(parent)
+      ) {
+        continue;
+      }
+
+      const parentTol = bsTolerance(parent.amount);
+      let subSum = 0;
+
+      for (let j = i + 1; j < work.length; j++) {
+        if (isProtectedChild(work[j])) {
+          break;
+        }
+
+        subSum += signedBsContribution(work[j]);
+
+        if (Math.abs(subSum - parent.amount) <= parentTol) {
+          let endJ = j;
+          while (
+            endJ + 1 < work.length &&
+            work[endJ + 1].amount === 0 &&
+            isBsContraAccount(work[endJ + 1])
+          ) {
+            endJ++;
+          }
+
+          for (let k = i + 1; k <= endJ; k++) {
+            removedPairs.push({ parentKey: parent.key, childKey: work[k].key });
+          }
+          work.splice(i + 1, endJ - i);
+          currentSum -= subSum;
+          break;
+        }
+      }
+    }
+  }
+
+  let finalWork = work;
+  let finalRemoved = removedPairs;
+
+  // Global section safety guard: revert roll-up removals if alignment with sectionTotal did not improve
   if (
     sectionTotal !== null &&
     Math.abs(currentSum - sectionTotal) >= initialDiff &&
     Math.abs(currentSum - sectionTotal) > bsTolerance(sectionTotal)
   ) {
-    return { kept: items, removedPairs: [] };
+    finalWork = [...items];
+    finalRemoved = [];
   }
 
-  return { kept: work, removedPairs };
+  if (normalizeTopLevelContraSign) {
+    normalizeStandaloneContraSigns(finalWork, sectionTotal);
+  }
+
+  return { kept: finalWork, removedPairs: finalRemoved };
 }
 
 function isEquityOwnersTargetRow(entry: KeyedEntry): boolean {
@@ -1802,11 +2023,7 @@ function isEquityOwnersTargetRow(entry: KeyedEntry): boolean {
     return true;
   }
   const norm = normalizeAccountName(entry.displayName).replace(/[ㆍ·\-]/g, "");
-  return (
-    norm === "지배기업소유주지분" ||
-    norm === "지배기업의소유주지분" ||
-    norm === "지배기업의소유주에게귀속되는자본"
-  );
+  return isOwnersOfParentEquityName(norm);
 }
 
 function isEquityWrapperRow(entry: KeyedEntry): boolean {
@@ -1853,11 +2070,31 @@ function removeBsRollupSubItemsAcrossYears(
         !isEquityWrapperRow(e)
     );
 
-    const res11 = dedupeBsSectionItems(bucket11, sectionTotalByCode.get(10) ?? null);
-    const res21 = dedupeBsSectionItems(bucket21, sectionTotalByCode.get(20) ?? null);
-    const res41 = dedupeBsSectionItems(bucket41, sectionTotalByCode.get(40) ?? null);
-    const res51 = dedupeBsSectionItems(bucket51, sectionTotalByCode.get(50) ?? null);
-    const res70 = dedupeBsSectionItems(bucket70Owners, ownersEquityTarget);
+    const res11 = dedupeBsSectionItems(
+      bucket11,
+      sectionTotalByCode.get(10) ?? null,
+      true
+    );
+    const res21 = dedupeBsSectionItems(
+      bucket21,
+      sectionTotalByCode.get(20) ?? null,
+      true
+    );
+    const res41 = dedupeBsSectionItems(
+      bucket41,
+      sectionTotalByCode.get(40) ?? null,
+      true
+    );
+    const res51 = dedupeBsSectionItems(
+      bucket51,
+      sectionTotalByCode.get(50) ?? null,
+      true
+    );
+    const res70 = dedupeBsSectionItems(
+      bucket70Owners,
+      ownersEquityTarget,
+      false
+    );
 
     const keptEntries = new Set<KeyedEntry>([
       ...res11.kept,
@@ -1951,11 +2188,15 @@ function buildStatement(
     removeBsRollupSubItemsAcrossYears(activeYearsAsc, keyedByYear);
   }
 
-  // Merge entries sharing identical normalized key across years (adopting latest display name/section)
+  // Merge entries sharing identical normalized key across years (BS isolated per section bucket)
   for (const year of activeYearsAsc) {
     const keyed = keyedByYear.get(year) ?? [];
     for (const entry of keyed) {
-      let existing = rowMap.get(entry.key);
+      const lookupKey =
+        div === "BS"
+          ? `${getSectionBucket("BS", entry.section)}::${entry.key}`
+          : entry.key;
+      let existing = rowMap.get(lookupKey);
       if (!existing) {
         const emptyValues: Record<number, number | null> = {};
         for (const y of activeYearsAsc) {
@@ -1971,7 +2212,7 @@ function buildStatement(
           ordByYear: new Map(),
           firstOriginalIndex: entry.originalIndex,
         };
-        rowMap.set(entry.key, existing);
+        rowMap.set(lookupKey, existing);
       } else {
         existing.accountId = entry.accountId;
         existing.isStandard = entry.isStandard;
@@ -2003,6 +2244,26 @@ function buildStatement(
     activeYearsAsc,
     normalOrderYearsAsc
   );
+
+  // Ensure unique row.key across BS buckets only where same key appears in multiple BS sections
+  if (div === "BS") {
+    const keyCounts = new Map<string, number>();
+    for (const row of sortedRows) {
+      keyCounts.set(row.key, (keyCounts.get(row.key) ?? 0) + 1);
+    }
+    const usedFinalKeys = new Set<string>();
+    for (const row of sortedRows) {
+      let candidate = row.key;
+      if ((keyCounts.get(row.key) ?? 0) > 1) {
+        candidate = `${row.key}::${getSectionBucket("BS", row.section)}`;
+      }
+      while (usedFinalKeys.has(candidate)) {
+        candidate = `${candidate}#`;
+      }
+      usedFinalKeys.add(candidate);
+      row.key = candidate;
+    }
+  }
 
   const rows: NormalizedRow[] = sortedRows.map((row) => ({
     key: row.key,
@@ -2053,6 +2314,19 @@ function findBalanceSheetValue(
   return null;
 }
 
+function getBsFilingRoundingTolerance(nums: number[]): number {
+  if (nums.length === 0 || !nums.some((n) => n !== 0)) {
+    return 10;
+  }
+  if (nums.every((n) => n % 1_000_000 === 0)) {
+    return 1_000_000;
+  }
+  if (nums.every((n) => n % 1_000 === 0)) {
+    return 1_000;
+  }
+  return 10;
+}
+
 function validateBalanceSheetYear(
   bsRows: NormalizedRow[],
   year: number
@@ -2084,8 +2358,9 @@ function validateBalanceSheetYear(
 
   if (assets !== null && liabilities !== null && equity !== null) {
     const diff = assets - (liabilities + equity);
-    // Allow minor K-IFRS filing rounding differences (e.g. 1 won in consolidated reports)
-    const status = Math.abs(diff) <= 10 ? "VALID" : "MISMATCH";
+    // Allow 1-unit filing rounding (10원 기본, 천원 단위 공시 시 1,000원, 백만원 단위 시 1,000,000원)
+    const tol = getBsFilingRoundingTolerance([assets, liabilities, equity]);
+    const status = Math.abs(diff) <= tol ? "VALID" : "MISMATCH";
     return {
       status,
       label: status === "VALID" ? "일치" : "차이 발생",
@@ -2099,7 +2374,8 @@ function validateBalanceSheetYear(
 
   if (assets !== null && liabilitiesAndEquity !== null) {
     const diff = assets - liabilitiesAndEquity;
-    const status = Math.abs(diff) <= 10 ? "VALID" : "MISMATCH";
+    const tol = getBsFilingRoundingTolerance([assets, liabilitiesAndEquity]);
+    const status = Math.abs(diff) <= tol ? "VALID" : "MISMATCH";
     return {
       status,
       label: status === "VALID" ? "일치" : "차이 발생",

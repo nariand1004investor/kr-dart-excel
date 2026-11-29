@@ -8,7 +8,10 @@
     "start": "next start",
     "lint": "next lint",
     "sync:corps": "tsx scripts/sync-corp-codes.ts",
-    "verify:backend": "tsx scripts/verify-backend.ts"
+    "verify:backend": "tsx scripts/verify-backend.ts",
+    "test:stress": "tsx scripts/stress-test-dart.ts --preset=diverse",
+    "test:benchmark": "tsx scripts/benchmark-diff.ts",
+    "test:benchmark:update": "tsx scripts/benchmark-diff.ts --update"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
